@@ -1,0 +1,144 @@
+{
+  "project_name": "claude_code_source",
+  "project_type": "Node.js TypeScript CLI/TUI application",
+  "languages": [
+    "TypeScript"
+  ],
+  "frameworks": [
+    "React",
+    "Ink",
+    "Commander"
+  ],
+  "build_tools": [
+    "Bun bundling via bun:bundle"
+  ],
+  "package_managers": [
+    "npm"
+  ],
+  "entrypoints": [
+    "src/entrypoints/cli.tsx",
+    "src/main.tsx",
+    "src/setup.ts",
+    "src/entrypoints/init.ts",
+    "src/entrypoints/mcp.ts"
+  ],
+  "modules": [
+    {
+      "name": "cli and command dispatch",
+      "paths": [
+        "src/entrypoints",
+        "src/cli",
+        "src/commands.ts",
+        "src/commands"
+      ]
+    },
+    {
+      "name": "terminal UI and screens",
+      "paths": [
+        "src/components",
+        "src/screens",
+        "src/ink",
+        "src/hooks",
+        "src/context"
+      ]
+    },
+    {
+      "name": "tools and task execution",
+      "paths": [
+        "src/tools",
+        "src/tools.ts",
+        "src/Tool.ts",
+        "src/Task.ts",
+        "src/tasks",
+        "src/services/tools"
+      ]
+    },
+    {
+      "name": "bridge remote control and server features",
+      "paths": [
+        "src/bridge",
+        "src/server",
+        "src/remote"
+      ]
+    },
+    {
+      "name": "skills plugins and agent orchestration",
+      "paths": [
+        "src/skills",
+        "src/plugins",
+        "src/assistant",
+        "src/coordinator",
+        "src/services/plugins"
+      ]
+    },
+    {
+      "name": "supporting services",
+      "paths": [
+        "src/services",
+        "src/utils",
+        "src/migrations",
+        "src/memdir",
+        "src/vim",
+        "src/voice"
+      ]
+    },
+    {
+      "name": "native/vendor source wrappers",
+      "paths": [
+        "src/native-ts",
+        "vendor"
+      ]
+    }
+  ],
+  "test_strategy": {
+    "has_dedicated_test_directory": false,
+    "detected_test_files": [
+      "src/ink/hit-test.ts"
+    ],
+    "summary": "No clear dedicated automated test suite or test config files were found in the scanned root; only isolated filenames containing 'test/spec' appeared, which do not establish a full test setup."
+  },
+  "architecture_style": [
+    "modular monolithic CLI application",
+    "feature-directory organization",
+    "plugin/skill extensible architecture",
+    "terminal React (Ink) UI",
+    "service-oriented internal layering"
+  ],
+  "complexity": {
+    "level": "high",
+    "signals": [
+      "src contains over 50 top-level entries",
+      "src/main.tsx is very large (4684 lines read metadata)",
+      "many subsystems exist: commands, tools, services, bridge, plugins, skills, voice, vim, remote",
+      "feature-flagged code paths and dynamic imports are used extensively"
+    ]
+  },
+  "key_config_files": [
+    {
+      "path": "package.json",
+      "purpose": "root npm manifest; declares dependency on @anthropic-ai/claude-code"
+    },
+    {
+      "path": "package-lock.json",
+      "purpose": "npm lockfile"
+    }
+  ],
+  "source_directories": [
+    "src",
+    "vendor"
+  ],
+  "config_directories": [],
+  "test_directories": [],
+  "doc_directories": [
+    ".costrict/wiki"
+  ],
+  "documentation_files": [
+    "PROJECT_ARCHITECTURE_ANALYSIS.pdf"
+  ],
+  "run_build_test": {
+    "run": "No runnable script definitions were found in the root package.json.",
+    "build": "Build appears to rely on Bun-based bundling features (imports from bun:bundle), but no root build script/config file was found in scanned files.",
+    "test": "No explicit root test script or standard test config file was found."
+  },
+  "summary": "This repository is a sizeable TypeScript-based Node.js CLI/TUI codebase centered on Claude Code functionality. The root manifest is minimal, but the source tree shows a rich modular architecture including command dispatch, Ink/React terminal UI, tool orchestration, bridge/remote control, plugin and skill loading, agent/task management, and multiple supporting services such as MCP, analytics, voice, memory, and settings synchronization. The project appears production-grade and highly extensible, with high complexity driven by many feature modules, dynamic imports, and extensive internal subsystems."
+}

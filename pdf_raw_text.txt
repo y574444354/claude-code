@@ -1,0 +1,1149 @@
+=== 第 1 页 ===
+Claude Code Sourcemap 项目架构分析
+1. 分析对象与结论先行
+这不是一个普通业务项目，而是一个针对 @anthropic-ai/claude-code@2.1.88  的研究型还原
+仓库。它同时包含：
+package/ ：npm 发布产物与 sourcemap
+restored-src/ ：从 package/cli.js.map  的 sourcesContent  还原出的源码
+extract-sources.js ：执行还原的脚本
+从源码结构和主调用链看，这个项目的本体不是“一个 CLI 命令集合”，而是一个终端中的
+agent runtime。它把下面几类能力组合在了一起：
+命令行入口与启动编排
+React + Ink 终端 UI
+会话/消息/上下文管理
+Claude API 调用与流式事件处理
+Tool 调度与权限控制
+Slash Command / Skill / Plugin / MCP 扩展体系
+子代理、后台任务、团队协作、远程会话、Remote Control
+会话持久化、压缩、恢复、历史与审计
+一句话总结：
+restored-src/src  体现的是一个“可裁剪的 Claude Code 运行时平台”，CLI 只是它
+的入口形式，真正的核心是消息驱动的 agent loop、工具执行系统和扩展系统。
+2. 这个仓库本身的角色
+2.1 根目录的实际含义
+claude-code-2.1.88.tgz
+原始 npm 包
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+◦ 
+
+=== 第 2 页 ===
+package/cli.js
+打包后的单文件 CLI 产物
+package/cli.js.map
+sourcemap，包含大量 sourcesContent
+extract-sources.js
+从 sourcemap 提取源码到 restored-src/
+restored-src/
+研究和分析的主对象
+2.2 需要先建立的认知
+这个仓库不是官方 monorepo，也不代表 Anthropic 内部真实开发目录结构。它更像是：
+发布包的单文件 bundle
+通过 sourcemap 抽回来的源文件集合
+用于研究 Claude Code 运行机制的工作树
+因此分析时应以 restored-src/src  为主，restored-src/node_modules  与 vendor/  只作
+为依赖还原结果看待。
+3. 当前工作树的可量化规模
+基于当前工作树统计：
+restored-src/  文件数：4471
+restored-src/src  下 ts/tsx  文件数：1884
+restored-src/src  一级子目录数：35
+restored-src/src/commands  一级命令目录数：86
+restored-src/src/tools  一级工具目录数：42
+restored-src/src/services  一级服务目录数：20
+这说明它已经是一个完整产品级代码库，而不是“几个工具函数 + 一个入口文件”的小项目。
+• 
+◦ 
+• 
+◦ 
+• 
+◦ 
+• 
+◦ 
+1. 
+2. 
+3. 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 3 页 ===
+4. 总体架构图
+CLI Entrypoint
+  entrypoints/cli.tsx
+        |
+        v
+  main.tsx
+  - 解析参数
+  - 启动初始化
+  - 并行加载 commands/tools/MCP/agents
+  - 选择 interactive / headless / remote / bridge
+        |
+        +-----------------------------+
+        |                             |
+        v                             v
+  REPL / Ink UI                 Headless / SDK / Stream-JSON
+  screens/REPL.tsx              cli/print.ts
+        |                             |
+        +-------------+---------------+
+                      |
+                      v
+                QueryEngine / query.ts
+                - system prompt 组装
+                - 用户输入处理
+                - Claude API streaming
+                - tool_use / tool_result 循环
+                - 压缩 / 恢复 / 预算控制
+                      |
+                      v
+                Tool Runtime
+                Tool.ts / tools.ts
+                toolExecution.ts
+                toolOrchestration.ts
+                      |
+      +---------------+----------------+------------------+
+      |               |                |                  |
+      v               v                v                  v
+   本地工具         MCP 工具         Agent/Task        Skills/Plugins
+   Bash/Edit/...    mcp__*          子代理/后台任务     命令与能力扩展
+                      |
+                      v
+               MCP Client Layer
+               services/mcp/*
+Cross-cutting:
+- bootstrap/state.ts 全局会话状态
+- state/AppStateStore.ts 运行时状态
+- utils/sessionStorage.ts 持久化
+
+=== 第 4 页 ===
+- services/compact/* 上下文压缩
+- bridge/* 与 remote/* 远程会话/Remote Control
+5. 核心概念
+5.1 Command、Tool、Skill、Plugin、MCP、Agent、Task 不
+是一回事
+这是理解整个项目最重要的一组概念边界。
+概念
+本质
+典型来源
+主要作用
+Command
+斜杠命令
+内建命令、插件、技能、MCP
+prompt
+用户显式触发
+Tool
+模型可调用函数
+内建工具、MCP tools
+由模型在推理中调用
+Skill
+基于 Markdown 的
+prompt command
+skills/ 、bundled、
+plugin、MCP skills
+给模型补充专业能力或工
+作流
+Plugin
+一组可安装扩展包
+marketplace、--plugin-
+dir
+提供 commands/skills/
+hooks/agents/MCP/LSP
+MCP
+Server
+外部能力提供者
+.mcp.json 、settings、
+claude.ai connector、plugin
+暴露 tools/resources/
+prompts
+Agent
+子代理定义
+built-in、自定义 agent
+markdown、plugin
+代理委派与角色化执行
+Task
+后台运行单元
+shell、agent、remote
+agent、workflow
+统一承载异步执行与状态
+5.2 Command 的三种形态
+src/types/command.ts  里，命令被分为三类：
+prompt
+本质是“把一段 prompt 注入当前会话或 fork 给子代理”
+local
+本地逻辑执行，返回文本或其他本地结果
+• 
+◦ 
+• 
+◦ 
+
+=== 第 5 页 ===
+local-jsx
+直接渲染 Ink UI，对应交互式命令界面
+这说明“命令系统”不是单纯 shell 命令映射，而是统一的人机交互入口层。
+5.3 Tool 是一个统一协议，而不是简单函数
+src/Tool.ts  定义的 Tool  同时包含：
+参数 schema
+调用逻辑
+是否只读 / 可并发 / 是否 destructive
+权限检查
+自动分类器输入
+UI 渲染
+transcript/search 提取
+tool result 到 API block 的映射
+也就是说，一个 Tool 不是“执行器” alone，而是：
+执行逻辑 + 安全边界 + 模型可见描述 + UI 呈现 + 持久化语义 的统一对象
+5.4 两套状态系统
+项目明显有两层状态：
+src/bootstrap/state.ts
+进程级、会话级的全局状态
+例如 cwd、sessionId、模型、telemetry、session flags、prompt cache 相关状态
+src/state/AppStateStore.ts
+运行时 UI / 会话状态
+例如 tasks、mcp clients、notifications、toolPermissionContext、teamContext、
+promptSuggestion、插件状态
+这个分层很关键：
+bootstrap/state.ts  服务于“全局基础设施”
+AppState  服务于“当前会话的可视化与执行上下文”
+• 
+◦ 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+◦ 
+◦ 
+• 
+◦ 
+◦ 
+• 
+• 
+
+=== 第 6 页 ===
+5.5 消息是第一公民
+整个项目几乎所有主流程都围绕 Message  展开：
+用户输入会变成 UserMessage
+模型输出会变成 AssistantMessage
+tool progress / attachment / system events 都是消息
+transcript 也是消息日志
+resume / compact / remote sync 都是围绕消息流做的
+这使它本质上是一个message-driven runtime。
+6. 分层架构分析
+6.1 启动与入口层
+关键文件：
+src/entrypoints/cli.tsx
+src/main.tsx
+src/entrypoints/init.ts
+src/setup.ts
+职责划分
+entrypoints/cli.tsx
+这是最外层 bootstrap。
+它的特点不是“直接启动程序”，而是：
+先处理极快路径 
+--version
+某些特定 server / daemon / bridge / bg 子命令
+用动态 import 推迟加载整个 CLI
+最大限度减少冷启动模块评估成本
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+◦ 
+◦ 
+• 
+• 
+
+=== 第 7 页 ===
+这说明作者非常重视 CLI 启动性能。
+main.tsx
+这是实际的总装配中心，职责很重：
+Commander 参数解析
+preAction 初始化
+settings 提前加载
+keychain / MDM / bootstrap data 预取
+init()  / migration / policy / remote settings
+setup()  切换 cwd、worktree、tmux、消息 socket
+并行加载 commands、agents、MCP config
+组装 interactive / headless / remote / ssh / direct connect / assistant viewer 等不同运行形
+态
+main.tsx  更像一个“运行模式分发器 + 依赖装配器”，不是业务逻辑本体。
+entrypoints/init.ts
+负责不依赖 UI 的基础设施初始化：
+启用配置系统
+应用安全环境变量
+初始化 telemetry / 1P event logging
+远程 managed settings / policy limits 的异步加载
+mTLS / proxy / preconnect
+scratchpad / cleanup / LSP manager 等基础设施
+它相当于“系统级 init 容器”。
+setup.ts
+负责运行时工作目录和会话环境真正落地：
+设置 cwd
+捕获 hook 配置快照
+初始化文件变更 watcher
+worktree 创建与 tmux session
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 8 页 ===
+session memory / release notes / terminal 恢复等
+它属于“进入真正会话前的现场布置”。
+这一层的架构特点
+明显做了大量启动并行化
+用 memoize、lazy import、feature gate、preAction 来减少冷启动成本
+main.tsx  与 setup.ts  分离，使“参数/模式决策”和“工作区落地”解耦
+6.2 交互层：Interactive REPL 与 Headless/SDK 共用核心
+关键文件：
+src/replLauncher.tsx
+src/components/App.tsx
+src/screens/REPL.tsx
+src/cli/print.ts
+src/interactiveHelpers.tsx
+Interactive 路径
+交互式路径使用 React + Ink：
+components/App.tsx  提供顶层 provider
+screens/REPL.tsx  是真正的大型终端应用
+PromptInput 、消息列表、权限对话框、通知、任务面板都在这层协作
+REPL.tsx  的职责非常重：
+输入框与键盘交互
+消息渲染与滚动
+队列化提交
+权限弹窗
+remote session / direct connect / ssh session 接入
+sandbox 权限请求
+suggestion / feedback / onboarding / survey / bridge 状态整合
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 9 页 ===
+它不是“一个聊天框组件”，而是一个完整的终端应用壳。
+Headless / SDK 路径
+cli/print.ts  是非交互模式的主循环：
+支持 --print
+支持 stream-json
+支持 SDK 控制协议
+管理 StructuredIO  / RemoteIO
+处理远程 permission request、MCP elicitation、SDK control 消息
+用 ask()  进入同一个核心 query engine
+关键结论
+这个项目不是分别维护两套 agent 逻辑，而是：
+Interactive REPL 和 Headless/SDK 共享同一套 query/tool/message 基础设施，只是
+在输入输出适配层不同。
+6.3 对话核心：QueryEngine + query loop
+关键文件：
+src/QueryEngine.ts
+src/query.ts
+src/services/api/claude.ts
+src/utils/queryContext.ts
+src/utils/messages.ts
+QueryEngine.ts
+QueryEngine  是会话级对象，负责：
+保存可变消息数组
+保持 read file cache
+跟踪 usage、permission denials、structured output
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 10 页 ===
+把用户 prompt 转成一次完整 turn
+将底层 query()  包装成 SDK/CLI 可消费的事件流
+此外它还导出 ask()  作为一次性包装器，便于 headless 路径直接调用。
+query.ts
+这是实际的 turn loop 核心，负责：
+把 system prompt、user context、system context 拼起来
+处理 microcompact / autocompact / reactive compact / context collapse / snip
+发起 Claude API 流式请求
+在流式结果中发现 tool_use
+调度工具执行并回填 tool_result
+必要时继续下一轮 API 调用
+直到得到最终 assistant text 或终止结果
+这层体现了 Claude Code 的真正“agent loop”。
+services/api/claude.ts
+负责与 Anthropic API 对接，内容包括：
+请求组装
+模型和 beta header 选择
+tool schema 转换
+streaming 事件读取
+usage/cost 统计
+retry / fallback / cache 策略
+这不是一个薄薄的 HTTP 封装，而是和系统 prompt、tool schema、thinking、prompt cache
+紧密耦合的 API runtime。
+核心判断
+这个系统不是“用户说一句，模型回一句”的简单聊天循环，而是：
+一个支持工具调用、上下文压缩、预算控制、恢复重试、结构化输出、异步子任务的多
+轮 agent orchestration loop。
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 11 页 ===
+6.4 Tool Runtime：最核心的能力层
+关键文件：
+src/Tool.ts
+src/tools.ts
+src/services/tools/toolExecution.ts
+src/services/tools/toolOrchestration.ts
+tools.ts  的角色
+它是工具注册中心，负责：
+定义基础工具全集
+根据 feature gate / env / permission context 过滤
+组装 built-in tools + MCP tools
+保持工具排序稳定，服务 prompt cache
+这里有一个非常关键的设计点：
+built-in tools 与 MCP tools 会分别排序，再拼接去重
+这样做不是代码洁癖，而是为了保持 system prompt 缓存稳定
+说明该项目已经把“prompt cache 命中率”纳入架构层设计。
+Tool 执行的真正流程
+toolExecution.ts  / toolOrchestration.ts  负责：
+解析 tool_use block
+验证 schema
+跑 pre-tool hook / permission / denial logic
+执行 tool
+产出 progress / attachment / tool_result
+记录 telemetry、OTel、duration、tool result storage
+把结果重新送回 query loop
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 
+
+=== 第 12 页 ===
+典型工具形态
+BashTool
+不是简单 child_process.exec  包装，而是还包含：
+命令语义分类
+只读/搜索/列表命令识别
+sandbox 接入
+sed-edit 特例
+后台运行与前台切换
+结果裁剪与持久化
+FileEditTool
+它体现的是“安全编辑协议”：
+路径规范化
+deny rule 检查
+大文件保护
+old/new string 验证
+外部修改检测
+git diff / file history / diagnostics / conditional skills 激活
+AgentTool
+这是系统上限最高的工具：
+启动子代理
+支持 worktree 隔离或 remote 隔离
+支持后台执行
+关联 task 状态
+可接团队模式、SendMessage、resume、fork
+结论
+Tool 层是 Claude Code 的核心产品能力层。没有这层，整个项目只剩一个普通聊天壳。
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 13 页 ===
+6.5 扩展体系：Commands、Skills、Plugins、MCP 四套机制如
+何叠加
+关键文件：
+src/commands.ts
+src/skills/loadSkillsDir.ts
+src/utils/plugins/loadPluginCommands.ts
+src/utils/plugins/pluginLoader.ts
+src/services/mcp/client.ts
+src/services/mcp/config.ts
+1. Commands 是统一入口
+commands.ts  会把下面几类来源合并：
+built-in commands
+bundled skills
+file-system skills
+plugin commands / plugin skills
+workflow commands
+MCP prompt commands
+动态技能
+因此斜杠命令系统本质上是一个多来源命令聚合层。
+2. Skills 是 Markdown 驱动的 prompt 扩展
+skills/loadSkillsDir.ts  支持：
+skills/skill-name/SKILL.md
+legacy commands/*.md
+user / project / managed / bundled / plugin 等多个来源
+并且还有两个很有意思的能力：
+动态技能发现 
+根据你编辑/读取的文件路径，向上发现更深层目录中的 .claude/skills
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+◦ 
+
+=== 第 14 页 ===
+条件技能激活 
+只有当某些 paths  模式被触发时，skill 才会进入可用集合
+这意味着 skill 不是静态菜单，而是上下文感知的 prompt 扩展层。
+3. Plugins 是更大的分发单位
+pluginLoader.ts  显示插件可以提供：
+commands
+skills
+agents
+hooks
+MCP servers
+LSP servers
+output styles
+userConfig
+因此 plugin 不是“加几条命令”而已，而是一个能力包容器。
+4. MCP 是运行时外部能力接入层
+services/mcp/client.ts  负责：
+建连 stdio / SSE / HTTP / WS / SDK / claudeai-proxy
+获取 MCP tools
+获取 MCP resources
+把 MCP prompts 转成 commands
+管理 auth / reconnect / session expiry / elicitation
+MCP 接入后，外部能力会变成系统内部统一概念：
+tool
+resource
+command
+skill
+• 
+◦ 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 15 页 ===
+这一层最重要的判断
+Claude Code 的扩展不是单通道，而是四层并行叠加：
+命令扩展
+prompt/skill 扩展
+外部工具协议扩展（MCP）
+插件分发与组合扩展
+这决定了它是一个平台，不只是客户端。
+6.6 Agent 与 Task 子系统
+关键文件：
+src/Task.ts
+src/tasks.ts
+src/tasks/types.ts
+src/tools/AgentTool/AgentTool.tsx
+src/tools/SendMessageTool/SendMessageTool.ts
+Task 的定位
+Task 是异步执行的统一壳。
+从类型上看，至少包括：
+local_bash
+local_agent
+remote_agent
+in_process_teammate
+local_workflow
+monitor_mcp
+dream
+也就是说，系统不是只有“主线程 agent”。它原生支持多种后台工作单元。
+1. 
+2. 
+3. 
+4. 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 16 页 ===
+Agent 的定位
+Agent 不是简单的“另开一个模型请求”，而是：
+有自己的工具池
+有自己的模型/权限/工作目录
+可以在 worktree 或 remote 中隔离运行
+可以作为后台任务持有状态和输出文件
+可以通过 SendMessageTool  与其他 agent 或 leader 协作
+这说明 Claude Code 的代理能力已经不是装饰性 feature，而是 runtime 一级概念。
+Team / Swarm 方向
+SendMessageTool  和若干 swarm  / teammate  代码显示：
+有团队上下文
+可以向队友 inbox 发消息
+可以广播
+可以做 plan approval / shutdown request 等结构化消息
+这套设计已经接近“多代理协作操作系统”的方向。
+6.7 持久化与恢复层
+关键文件：
+src/utils/sessionStorage.ts
+src/history.ts
+src/context.ts
+src/utils/fileHistory.ts （由多处调用）
+持久化内容
+系统持久化的不只是对话文本，还包括：
+transcript JSONL
+compact boundary
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 17 页 ===
+agent metadata
+file history snapshots
+attribution snapshots
+content replacement records
+session title / mode / agent setting
+sessionStorage.ts  说明 transcript 是整个恢复机制的核心。
+历史与 transcript 的区别
+history.ts
+偏输入历史、粘贴内容引用、项目级 prompt history
+sessionStorage.ts
+偏完整会话日志、resume、compact、subagent transcript
+这层说明了什么
+Claude Code 并不是一次性进程，它把 session 当成长期对象：
+可恢复
+可压缩
+可审计
+可跨 worktree / remote / agent 延续
+6.8 上下文压缩与恢复是独立子系统
+关键文件：
+src/query.ts
+src/services/compact/autoCompact.ts
+src/services/compact/compact.ts
+在 query loop 中的实际顺序
+从 query.ts  看，一次发送前会先经过多层上下文治理：
+tool result budget / content replacement
+• 
+• 
+• 
+• 
+• 
+• 
+◦ 
+• 
+◦ 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+
+=== 第 18 页 ===
+snip compact
+microcompact
+context collapse
+autoCompact
+reactiveCompact（在错误恢复路径触发）
+这不是单一的“超过上下文就总结一下”，而是分层治理。
+compact 的本质
+compact.ts  不是简单摘要器，而是会：
+调 compaction prompt
+生成 compact boundary
+重新构造 post-compact messages
+恢复必要文件上下文、skills、hook 结果、MCP instruction delta 等
+也就是说，compact 的目标不是“少一点消息”，而是：
+在尽量保留可继续工作的前提下，把长会话重写成一个更短但可执行的状态。
+这是 Claude Code 能长期对话的重要基础。
+6.9 Remote / Bridge 子系统
+关键文件：
+src/remote/RemoteSessionManager.ts
+src/bridge/replBridge.ts
+src/bridge/bridgeMain.ts
+src/bridge/types.ts
+2. 
+3. 
+4. 
+5. 
+6. 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 19 页 ===
+这里其实有两类远程能力
+1. Remote session / CCR
+特点：
+会话实际运行在远端
+本地 CLI 可以作为 viewer / controller
+通过 WebSocket + HTTP 收发 SDKMessage 和控制请求
+2. Remote Control / Bridge
+特点：
+本地机器作为一个“可被远端网页接入的执行环境”
+需要环境注册、轮询 work、spawn session、session ingress
+具备 reconnect、heartbeat、session timeout、spawn mode 等机制
+这层的架构意义
+这说明 Claude Code 已经不是单机 CLI，而是：
+本地 UI
+远端 agent
+本地 bridge worker
+会话 ingress/egress
+共同组成的分布式系统。
+7. 主要流程分析
+7.1 交互式启动主流程
+entrypoints/cli.tsx  处理快速路径和特殊模式。
+进入 main.tsx 。
+Commander 解析参数，preAction  中执行 init() 。
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+3. 
+
+=== 第 20 页 ===
+main.tsx  并行准备 settings、MCP config、commands、agents 等。
+setup.ts  设置 cwd / worktree / hook snapshot / session 环境。
+根据模式选择： 
+REPL
+headless
+remote
+ssh
+assistant viewer
+direct connect
+交互式场景中通过 launchRepl()  加载 App  + REPL 。
+7.2 REPL 用户输入到模型响应的流程
+用户在 PromptInput  输入内容。
+REPL.tsx  将输入入队，而不是立刻直接打 API。
+构造 ToolUseContext ，其中带有： 
+commands
+tools
+mcp clients/resources
+appState setter
+readFileState
+requestPrompt
+调用 ask() 。
+QueryEngine.submitMessage()  先执行 processUserInput() ： 
+slash command
+pasted refs 展开
+hooks
+attachments
+query.ts  组装 system prompt / contexts，进入 Claude API streaming。
+若模型输出 tool_use ，则走 tool 执行。
+tool result 回填消息流后，query loop 继续下一轮。
+最终输出 assistant text / result，并写入 transcript。
+4. 
+5. 
+6. 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+7. 
+1. 
+2. 
+3. 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+4. 
+5. 
+◦ 
+◦ 
+◦ 
+◦ 
+6. 
+7. 
+8. 
+9. 
+
+=== 第 21 页 ===
+7.3 Tool 调用主流程
+API streaming 返回 tool_use  block。
+query.ts  收集 block。
+toolOrchestration.ts  按是否可并发分组。
+toolExecution.ts  对每个 tool： 
+找到 tool 定义
+schema 校验
+运行 hooks
+权限判定
+调用真正的 tool.call()
+生成 progress / attachment / tool_result
+结果再送回 query loop。
+7.4 Headless / SDK 主流程
+main.tsx  进入 runHeadless() 。
+print.ts  建立 StructuredIO  或 RemoteIO 。
+同步 SDK MCP、动态 MCP、插件安装等运行时状态。
+通过消息队列驱动 ask() 。
+streaming output 被转换成结构化 stdout 事件。
+权限请求、MCP elicitation、task notification 也走 control/event 协议。
+这条路径本质上是“Agent Runtime as Protocol Endpoint”。
+7.5 MCP 加载流程
+main.tsx  收集多个来源的 MCP config。
+services/mcp/config.ts  合并、加 scope、去重、策略过滤。
+services/mcp/client.ts  为每个 server 建立连接。
+拉取： 
+tools/list
+resources/list
+prompts/list
+1. 
+2. 
+3. 
+4. 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+5. 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+1. 
+2. 
+3. 
+4. 
+◦ 
+◦ 
+◦ 
+
+=== 第 22 页 ===
+分别转换成： 
+Tool
+ServerResource
+Command
+注入到 AppState 和 tool/command 池中。
+7.6 Skill 的动态激活流程
+启动时先加载常规 skill 目录。
+某些 skill 带 paths  frontmatter，只进入 conditional 池。
+FileEdit/FileRead 等操作命中文件路径时： 
+发现更深层 .claude/skills
+激活匹配该路径模式的 conditional skills
+commands.ts  的 getDynamicSkills()  把它们并入命令集。
+这是一种非常“就地上下文化”的能力发现机制。
+7.7 压缩与恢复流程
+query.ts  在每轮请求前估算 token。
+达到阈值后 autoCompactIfNeeded()  会生成 compact result。
+compact.ts  生成新的 summary messages 和 compact boundary。
+QueryEngine  / transcript 持久化 compact boundary。
+后续请求只使用 compact 之后的消息窗口。
+恢复时根据 transcript 中的 boundary、metadata、replacement records 重建状态。
+8. 设计特点与关键判断
+8.1 这是一个“能力超集源码”，不是单一运行模式源码
+源码中大量使用：
+feature('...')
+5. 
+◦ 
+◦ 
+◦ 
+6. 
+1. 
+2. 
+3. 
+◦ 
+◦ 
+4. 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+• 
+
+=== 第 23 页 ===
+ant-only 条件分支
+lazy require
+因此 restored-src/src  更像“可裁剪源码超集”。真正对外 npm 包运行时，不一定暴露所有
+能力。
+8.2 对启动性能非常敏感
+明显证据：
+entrypoints/cli.tsx  先走快速路径
+main.tsx  顶部就启动 keychain/MDM 预取
+preAction  才做 init
+命令/agent/MCP/setup 多处并行
+大模块通过动态 import 延后加载
+这是成熟 CLI 产品才会有的优化强度。
+8.3 对 prompt cache 非常在意
+明显证据：
+system prompt 有 SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+tool pool 做稳定排序
+deferred tools / ToolSearch
+cache-editing / microcompact / prompt cache break detection
+这表明系统设计已经深度围绕“长期会话成本与缓存命中率”展开。
+8.4 不是把功能堆在一起，而是围绕 message/runtime 统一
+看似很多功能：
+REPL
+SDK
+plugin
+MCP
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+
+=== 第 24 页 ===
+agent
+remote
+compact
+但它们都统一收敛到：
+消息
+query loop
+tool runtime
+transcript
+这就是整个架构没有散掉的根本原因。
+8.5 最大复杂度不在 UI，而在 runtime orchestration
+UI 代码很多，但真正复杂的是下面这些交汇点：
+main.tsx  的模式编排
+query.ts  的上下文治理与循环控制
+Tool.ts  的统一协议
+print.ts  的 headless orchestration
+mcp/client.ts  的协议适配
+sessionStorage.ts  的持久化与恢复
+因此理解项目时不应先被组件目录迷惑。
+9. 建议的阅读顺序
+如果后续还要继续深挖，推荐按下面顺序读：
+README.md
+extract-sources.js
+restored-src/src/entrypoints/cli.tsx
+restored-src/src/main.tsx
+restored-src/src/setup.ts
+restored-src/src/commands.ts
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+
+=== 第 25 页 ===
+restored-src/src/tools.ts
+restored-src/src/Tool.ts
+restored-src/src/QueryEngine.ts
+restored-src/src/query.ts
+restored-src/src/cli/print.ts
+restored-src/src/screens/REPL.tsx
+restored-src/src/services/mcp/client.ts
+restored-src/src/skills/loadSkillsDir.ts
+restored-src/src/utils/plugins/pluginLoader.ts
+restored-src/src/utils/sessionStorage.ts
+restored-src/src/services/compact/*.ts
+如果目标是“快速把系统跑通”，前 1 到 10 步最关键。
+10. 最终结论
+这个项目可以被准确描述为：
+一个以终端为主要交互形态、以消息与工具为核心抽象、可接入插件/MCP/技能/子代理/
+远程会话的 Claude agent runtime。
+它的架构重点不是传统 CLI 的“子命令树”，而是：
+启动编排
+query loop
+tool protocol
+扩展系统
+session persistence
+remote / bridge
+从代码组织上看，main.tsx  是装配中心，QueryEngine.ts  + query.ts  是执行核心，
+Tool.ts  + tools.ts  是能力核心，commands.ts  + skills/plugins/mcp  是扩展核心，
+sessionStorage.ts  + compact  是长期会话核心。
+因此如果后续要继续分析或改造这个项目，最值得优先掌握的不是 UI 细节，而是这五条主线：
+启动与模式分发
+7. 
+8. 
+9. 
+10. 
+11. 
+12. 
+13. 
+14. 
+15. 
+16. 
+17. 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+
+=== 第 26 页 ===
+query loop
+tool runtime
+扩展体系
+transcript / compact / resume
+2. 
+3. 
+4. 
+5. 
