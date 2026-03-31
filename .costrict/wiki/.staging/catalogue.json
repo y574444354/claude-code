@@ -1,0 +1,93 @@
+[
+  {
+    "title": "项目总体架构与子系统地图",
+    "prompt": "基于 basic_analyze.json 与关键源码，编写本项目的总体架构文档。必须严格依据以下真实入口与模块：src/entrypoints/cli.tsx、src/main.tsx、src/commands.ts、src/tools.ts、src/screens/REPL.tsx、src/services/api/client.ts、src/bridge/bridgeMain.ts、src/entrypoints/mcp.ts。说明这是一个 TypeScript Node.js CLI/TUI 应用，采用 React + Ink 终端 UI、Commander 风格命令体系、服务化内部层次与插件/技能/Agent 可扩展架构。梳理启动链路、核心运行时、主要子系统边界、它们之间的数据/控制流，以及 feature flag 与动态导入对架构的影响。避免猜测未验证能力；只总结代码中可以确认的模块和关系。",
+    "sections": [
+      "项目定位与技术栈",
+      "入口文件与启动分层",
+      "核心子系统总览",
+      "主要目录职责映射",
+      "关键数据流与控制流",
+      "特性开关与动态导入策略",
+      "复杂度来源与维护关注点"
+    ]
+  },
+  {
+    "title": "CLI 入口、启动流程与命令分发",
+    "prompt": "聚焦 CLI 启动与命令分发，依据 src/entrypoints/cli.tsx、src/main.tsx、src/commands.ts、src/entrypoints/init.ts、src/commands/ 下已存在命令结构生成文档。需要说明：轻量 bootstrap 如何处理 --version、--dump-system-prompt、daemon、bridge/remote-control、background sessions、environment-runner、self-hosted-runner 等快速路径；main.tsx 如何完成配置、遥测、权限、MCP、插件、技能、REPL 等初始化；commands.ts 如何汇总内建命令、按 feature flag 条件装载命令，并与技能/插件命令集合衔接。给出命令体系分层与典型执行路径，强调实际存在的机制，不要扩展到代码中未出现的命令。",
+    "sections": [
+      "CLI bootstrap 快速路径",
+      "main.tsx 初始化责任",
+      "命令注册中心设计",
+      "条件命令与特性开关",
+      "命令到交互/服务的流转",
+      "典型命令执行示例",
+      "扩展命令接入点"
+    ]
+  },
+  {
+    "title": "终端 UI、REPL 与交互体验架构",
+    "prompt": "基于 src/screens/REPL.tsx、src/screens/Doctor.tsx、src/screens/ResumeConversation.tsx，以及 src/components、src/hooks、src/context 中可确认的结构，编写终端 UI/TUI 架构文档。重点解释 Ink/React 在项目中的职责，REPL 作为核心交互屏幕承担的状态协调、消息渲染、输入处理、权限弹窗、任务视图、远程/SSH/IDE 集成、会话恢复与后台会话提示等能力边界；总结主要 UI 组件类别（消息、PromptInput、tasks、permissions、settings、wizard 等）及其与 hooks/state/services 的关系。只总结从文件命名和源码能确认的内容。",
+    "sections": [
+      "TUI 技术基础",
+      "核心屏幕与职责",
+      "REPL 运行时组成",
+      "组件分层与类别",
+      "输入、消息与权限交互",
+      "任务与后台会话界面",
+      "UI 相关维护要点"
+    ]
+  },
+  {
+    "title": "工具系统、任务模型与执行编排",
+    "prompt": "围绕工具调用与任务执行体系撰写文档，至少使用 src/tools.ts、src/Tool.ts、src/Task.ts、src/services/tools/toolOrchestration.ts，以及 src/tools/AgentTool、src/tools/BashTool、src/tools/TodoWriteTool、src/tools/Task*、src/tools/MCPTool 等目录中能确认的信息。说明工具注册入口、基础工具集合、按环境或 feature flag 开关启用工具的机制；解释只读工具并发执行与写操作串行执行的编排策略；总结任务类型、任务状态、输出落盘、后台任务/本地 shell/agent/workflow 等模型；描述工具权限与上下文在执行期的作用。禁止杜撰未读到的运行细节。",
+    "sections": [
+      "工具系统总览",
+      "工具注册与启用条件",
+      "工具上下文与权限模型",
+      "并发安全与执行编排",
+      "任务类型与生命周期",
+      "代表性工具类别",
+      "扩展新工具的实现路径"
+    ]
+  },
+  {
+    "title": "技能、插件与 Agent 扩展机制",
+    "prompt": "整理项目的可扩展能力，依据 src/skills/bundledSkills.ts、src/skills/loadSkillsDir.ts、src/plugins/builtinPlugins.ts、src/services/plugins/pluginCliCommands.ts、src/tools/AgentTool/loadAgentsDir.ts、src/tools/AgentTool/runAgent.ts。需要清晰区分 bundled skills、文件系统加载 skills、built-in plugins、插件安装/启停 CLI 包装、built-in/custom/plugin agents。说明它们的来源、注册方式、可配置元数据（如 allowedTools、hooks、model、context、mcpServers、memory、isolation 等）、生效优先级与与命令/工具/MCP 的关系。特别解释 Agent 如何加载定义、附加 MCP 服务器、合并工具集并运行。仅描述源码证据支持的行为。",
+    "sections": [
+      "扩展体系全景",
+      "技能系统：bundled 与目录加载",
+      "插件系统：内置与安装式插件",
+      "Agent 定义模型",
+      "Agent 运行与资源装配",
+      "技能/插件/Agent 之间的关系",
+      "扩展开发注意事项"
+    ]
+  },
+  {
+    "title": "服务层、远程能力与基础设施",
+    "prompt": "编写服务与基础设施文档，覆盖 src/services/api/client.ts、src/entrypoints/mcp.ts、src/server/createDirectConnectSession.ts、src/bridge/bridgeMain.ts，以及 src/services 下可确认的子系统（如 mcp、policyLimits、remoteManagedSettings、settingsSync、teamMemorySync、lsp、compact、analytics、oauth 等）。要求说明 API 客户端如何适配 Anthropic direct API、Bedrock、Foundry、Vertex 等后端；MCP 服务器入口如何暴露本地工具；direct connect 与 bridge/remote-control 的角色差异；服务层如何为 CLI/TUI、工具系统和远程执行提供支撑。注意限定在代码证据范围内，避免推断部署拓扑或未确认协议细节。",
+    "sections": [
+      "服务层职责概览",
+      "模型/API 接入层",
+      "MCP 服务入口与工具暴露",
+      "Direct Connect 机制",
+      "Bridge / Remote Control 机制",
+      "配置、策略与同步类服务",
+      "基础设施依赖与运维关注点"
+    ]
+  },
+  {
+    "title": "开发、调试与维护指南",
+    "prompt": "基于已确认的项目结构与配置，撰写面向维护者的开发指南。必须参考 basic_analyze.json、package.json、src/main.tsx、src/commands.ts、src/tools.ts、src/skills/loadSkillsDir.ts、src/tools/AgentTool/loadAgentsDir.ts 等文件。说明仓库是高复杂度 TypeScript CLI/TUI 项目，根 package.json 极简且依赖 @anthropic-ai/claude-code，源码组织高度模块化；总结新增命令、工具、技能、插件、Agent 时应修改的位置；说明 feature flag、动态导入、权限/策略、MCP 与远程路径对开发调试的影响；指出当前分析中能确认的测试现状限制（未发现明确完整测试体系）与文档维护建议。不要给出未经验证的构建命令或测试命令。",
+    "sections": [
+      "仓库结构与维护入口",
+      "本地开发前应理解的机制",
+      "新增命令/工具/技能/插件/Agent 的落点",
+      "调试启动链路与特性开关",
+      "权限、策略与远程路径注意事项",
+      "测试现状与质量风险",
+      "后续文档维护建议"
+    ]
+  }
+]
